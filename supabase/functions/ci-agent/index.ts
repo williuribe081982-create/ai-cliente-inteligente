@@ -518,7 +518,7 @@ function fallbackTurn(message: string, state: any, lead: any, greeted: boolean, 
     const i = code || String(services.indexOf(pick) + 1) + ".";
     const inc = (pick.scope?.includes || []).slice(0, 4).map((x: string) => String(x).split(":")[0]).join(", ");
     return { ...base, service_match: { service_id: pick.id, reason: "Servicio elegido por el prospecto" }, quote_scope: "single",
-      reply: `${i} ${pick.name}\n\n${pick.description || ""}${pick.ideal_for ? " Ideal para: " + String(pick.ideal_for).replace(/\.$/, "").toLowerCase() + "." : ""}${inc ? " Incluye: " + inc + "." : ""}\n\nSi lo deseas, te puedo enviar una cotización formal con un roadmap interactivo que te muestra cómo es el servicio paso a paso. ¿Te la envío?` };
+      reply: `${i} ${pick.name}\n\n${String(pick.description || "").split(/(?<=\.)\s+/)[0]}\n\nSi quieres, te envío una cotización formal con un roadmap interactivo donde ves el servicio paso a paso. ¿Te la envío?` };
   }
   // 3b) Pide hablar con una persona / no quiere la cotización
   if (/(asesor|una persona|un humano|hablar con alguien|atencion humana)/.test(m))
