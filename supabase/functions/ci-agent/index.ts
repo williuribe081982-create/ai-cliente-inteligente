@@ -844,7 +844,16 @@ async function actionChat(body: any, caller: Caller, execId: string) {
     out = { reply: welcomeTxt + (settings.use_emojis === false ? `\n${welcomeAsk}` : `\n${welcomeAsk} 😊`), intent: "saludo", confirmed: [], hypotheses: [], missing: [], service_match: { service_id: null, reason: "saludo" }, out_of_catalog: false, advance_confirmed: false, ready_for_proposal: false, sources_used: [] };
     model = "welcome"; usage = null;
   } else try {
-    ({ out, model, usage } = await callLLM(systemPrompt(company, catalog, kdocs, state, leadInfo, bundleInfo, greeted, lines) + (schedCfg(wsRow)?.mode === "service" ? BOOKING_RULES : "") + (langAuto ? langRule(state.lang) : ""), recent));
+    // v77: embudo flexible — la primera vez que se habla de un servicio, si el cliente no pidió precio/cotización
+    // ni tiene prisa, se le pide a la IA UNA pregunta de contexto antes de ofrecer la cotización.
+    const askContext = !(state.service_match?.service_id || state.chosen_service_id) && !state.advance_confirmed && !state.context_asked
+      && !/(cotiz|precio|cu[aá]nto|valor|costo|inversi[oó]n|r[aá]pido|prisa|urgente|env[ií]a|manda|quote|price|cost|how much)/i.test(message);
+    const turnRule = askContext ? `
+
+INSTRUCCIÓN PARA ESTE TURNO (prioritaria): si en este mensaje el prospecto elige un servicio o pregunta cómo funciona uno, y en la conversación todavía NO te ha contado nada de su negocio ni de lo que quiere lograr, NO ofrezcas todavía la cotización. Explica el servicio en 2 o 3 líneas (qué logra) y termina con UNA sola pregunta breve y natural para conocer su negocio o su objetivo (por ejemplo: "Para orientarte mejor, ¿a qué se dedica tu negocio?"). Fija igualmente service_match.service_id. Si ya te contó de su negocio, ofrece la cotización normalmente.` : "";
+    ({ out, model, usage } = await callLLM(systemPrompt(company, catalog, kdocs, state, leadInfo, bundleInfo, greeted, lines) + (schedCfg(wsRow)?.mode === "service" ? BOOKING_RULES : "") + (langAuto ? langRule(state.lang) : "") + turnRule, recent));
+    // Se registra que ya se preguntó el contexto (una sola vez por conversación).
+    if (askContext && out?.service_match?.service_id && !/cotizaci[oó]n|quote/i.test(String(out.reply || ""))) out.context_asked = true;
   } catch (e) {
     await logError(ws, execId, "GL-CI-02", "LLM_FALLBACK", (e as Error)?.message || String(e), { conversation_id: conv.id });
     out = fallbackTurn(message, state, lead, greeted, services || [], bundleInfo, String(company.name || ""), String(settings.welcome_text || ""), lines, [...recent].reverse().find((x) => x.role === "assistant")?.content || "");

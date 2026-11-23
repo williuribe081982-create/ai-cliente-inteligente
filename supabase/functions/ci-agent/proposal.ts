@@ -26,6 +26,7 @@ export function mergeState(prev: any, out: any) {
     auto_send_token: prev.auto_send_token || null,
     proposal_ready: !!prev.proposal_ready,
     advance_confirmed: !!prev.advance_confirmed || !!out.advance_confirmed,
+    context_asked: !!prev.context_asked || !!out.context_asked, // v77: embudo flexible (una sola pregunta de contexto)
     existing_proposal: prev.existing_proposal || null,
     // alcance de la cotización: "single" (un servicio) o "bundle" (paquete completo); se conserva el último explícito
     quote_scope: ["single", "bundle"].includes(out.quote_scope) ? out.quote_scope : (prev.quote_scope || null),
