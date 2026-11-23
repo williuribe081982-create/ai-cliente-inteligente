@@ -388,6 +388,69 @@ async function sendWhatsAppText(to,body,route=MAIN_ROUTE){
   if(!response.ok) throw new Error(`WhatsApp ${response.status}: ${await response.text()}`);
 }
 
+// ===== Conversación humana (HUMANIZE=on) =====
+// Apagado por defecto: sin la variable HUMANIZE, el servidor se comporta exactamente como antes.
+// Encendido: 1) marca el mensaje como leído y muestra "escribiendo…" apenas llega;
+// 2) el primer mensaje de la conversación sale al instante; los siguientes respetan una pausa
+//    natural corta (1,5–4 s según el largo, descontando lo que ya tardó la IA);
+// 3) las respuestas largas se envían en 2–3 burbujas cortas (los menús numerados nunca se parten).
+const HUMANIZE=/^(1|on|true|si|sí)$/i.test(process.env.HUMANIZE||"");
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+async function showTyping(messageId,route=MAIN_ROUTE){
+  if(!HUMANIZE||!messageId) return;
+  const phoneNumberId=route.phone_number_id||PHONE_NUMBER_ID;
+  if(!ACCESS_TOKEN||!phoneNumberId) return;
+  try{
+    const r=await fetch(`https://graph.facebook.com/v23.0/${phoneNumberId}/messages`,{
+      method:"POST",
+      signal:AbortSignal.timeout(5000),
+      headers:{"Authorization":`Bearer ${ACCESS_TOKEN}`,"Content-Type":"application/json"},
+      body:JSON.stringify({messaging_product:"whatsapp",status:"read",message_id:messageId,typing_indicator:{type:"text"}})
+    });
+    if(!r.ok) console.error(new Date().toISOString(),"Escribiendo…",r.status,(await r.text()).slice(0,200));
+  }catch(e){ console.error(new Date().toISOString(),"Escribiendo…:",e?.message||e); }
+}
+
+// Divide una respuesta en burbujas por párrafos (línea en blanco). Un bloque con lista numerada
+// o con viñetas se mantiene entero. Máximo 3 burbujas; los textos cortos no se dividen.
+function splitBubbles(text){
+  const body=String(text||"").trim();
+  if(body.length<220) return [body];
+  const parts=body.split(/\n\s*\n/).map(x=>x.trim()).filter(Boolean);
+  if(parts.length<2) return [body];
+  const isList=x=>/^\s*(\d+[.)]|[-•*])\s+/m.test(x);
+  const merged=[];
+  for(const part of parts){
+    const prev=merged[merged.length-1];
+    // Une con el anterior si el anterior es muy corto o si este bloque es la lista que el anterior introduce.
+    if(prev!==undefined&&(prev.length<60||(isList(part)&&/:\s*$/.test(prev)))) merged[merged.length-1]=prev+"\n\n"+part;
+    else merged.push(part);
+  }
+  while(merged.length>3){ const last=merged.pop(); merged[merged.length-1]+="\n\n"+last; }
+  return merged;
+}
+
+// Pausa natural según el largo del texto (1,5–4 s), descontando lo que ya pasó desde que llegó el mensaje.
+function naturalPause(text,elapsedMs){
+  const target=Math.min(4000,Math.max(1500,String(text||"").length*25));
+  return Math.max(0,target-elapsedMs);
+}
+
+async function sendHuman(to,reply,route,{startedAt,instant,messageId}){
+  if(!HUMANIZE) return sendWhatsAppText(to,reply,route);
+  const bubbles=splitBubbles(reply);
+  for(let i=0;i<bubbles.length;i++){
+    if(i===0){
+      if(!instant) await sleep(naturalPause(bubbles[0],Date.now()-startedAt));
+    }else{
+      await showTyping(messageId,route);
+      await sleep(Math.min(2500,Math.max(1000,bubbles[i].length*15)));
+    }
+    await sendWhatsAppText(to,bubbles[i],route);
+  }
+}
+
 // Meta puede reenviar el mismo evento; se procesa cada message.id una sola vez.
 const seen=new Set();
 function firstTime(id){
@@ -428,6 +491,8 @@ app.post("/webhook",async(req,res)=>{
           if(!from) continue;
           const phone=sessionId(route,from); // id de sesión (igual al teléfono en el número principal)
           const send=body=>sendWhatsAppText(from,body,route);
+          const startedAt=Date.now();
+          showTyping(message.id,route); // sin await: no retrasa el procesamiento
           if(route.key){ const all=store(); if(!all[phone]?.route){ getSession(phone); updateSession(phone,{route:route.key}); } }
           let text="";
           if(message.type==="text"){
@@ -452,10 +517,12 @@ app.post("/webhook",async(req,res)=>{
           if(fresh) resetSession(phone);
 
           try{
+            const firstReply=fresh||!(getSession(phone).messages||[]).some(m=>m.role==="assistant");
             addMessage(phone,"user",text);
             const reply=await askAI(text,phone,fresh,route);
             addMessage(phone,"assistant",reply);
-            await send(reply);
+            // El saludo / primera respuesta sale al instante; las demás con pausa natural y en burbujas.
+            await sendHuman(from,reply,route,{startedAt,instant:firstReply,messageId:message.id});
 
             const emailResult=await maybeApproveAndSend(phone,route);
             if(emailResult?.sent===true){
