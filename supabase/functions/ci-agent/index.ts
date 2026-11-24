@@ -846,7 +846,8 @@ async function actionChat(body: any, caller: Caller, execId: string) {
   } else try {
     // v77: embudo flexible — la primera vez que se habla de un servicio, si el cliente no pidió precio/cotización
     // ni tiene prisa, se le pide a la IA UNA pregunta de contexto antes de ofrecer la cotización.
-    const askContext = !(state.service_match?.service_id || state.chosen_service_id) && !state.advance_confirmed && !state.context_asked
+    // No aplica a negocios que atienden clientes finales con agenda (p. ej. spas: modo "service").
+    const askContext = schedCfg(wsRow)?.mode !== "service" && !(state.service_match?.service_id || state.chosen_service_id) && !state.advance_confirmed && !state.context_asked
       && !/(cotiz|precio|cu[aá]nto|valor|costo|inversi[oó]n|r[aá]pido|prisa|urgente|env[ií]a|manda|quote|price|cost|how much)/i.test(message);
     const turnRule = askContext ? `
 

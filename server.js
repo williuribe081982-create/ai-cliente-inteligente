@@ -28,7 +28,9 @@ const DEMO_ROUTES = (()=>{
     const list=JSON.parse(process.env.DEMO_ROUTES||"[]");
     return (Array.isArray(list)?list:[])
       .filter(r=>r&&r.key&&r.phone_number_id&&r.public_key&&String(r.phone_number_id)!==String(PHONE_NUMBER_ID))
-      .map(r=>({key:String(r.key),phone_number_id:String(r.phone_number_id),public_key:String(r.public_key),workspace_id:r.workspace_id?String(r.workspace_id):"",lang:r.lang==="en"?"en":"es"}));
+      .map(r=>({key:String(r.key),phone_number_id:String(r.phone_number_id),public_key:String(r.public_key),workspace_id:r.workspace_id?String(r.workspace_id):"",lang:r.lang==="en"?"en":"es",
+        ...(/^https:\/\/[a-z0-9]+\.supabase\.co\/functions\/v1\/[a-z0-9-]+$/i.test(String(r.agent_url||""))?{agent_url:String(r.agent_url)}:{}),
+        ...(r.humanize===true?{humanize:true}:{})}));
   }catch(e){ console.error("DEMO_ROUTES inválido:",e?.message||e); return []; }
 })();
 function routeForNumber(phoneNumberId){
@@ -234,9 +236,11 @@ app.get("/webhook",(req,res)=>{
 
 async function callAgent(action, phone, extra={}, route=MAIN_ROUTE){
   const s=getSession(phone);
-  if(!AI_AGENT_URL) throw new Error("AI_AGENT_URL no configurada");
+  // Una ruta de demostración puede usar otro motor (p. ej. ci-agent-staging): DEMO_ROUTES [{..., "agent_url":"…"}].
+  const agentUrl=route.agent_url||AI_AGENT_URL;
+  if(!agentUrl) throw new Error("AI_AGENT_URL no configurada");
 
-  const response=await fetch(AI_AGENT_URL,{
+  const response=await fetch(agentUrl,{
     method:"POST",
     signal:AbortSignal.timeout(55000),
     headers:{"Content-Type":"application/json"},
@@ -277,7 +281,7 @@ async function callAgent(action, phone, extra={}, route=MAIN_ROUTE){
 async function transcribeVoice(mediaId, route=MAIN_ROUTE){
   if(!mediaId || !AI_AGENT_URL || !route.public_key) return "";
   try{
-    const r=await fetch(AI_AGENT_URL,{method:"POST",signal:AbortSignal.timeout(50000),headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"transcribe",public_key:route.public_key,media_id:mediaId})});
+    const r=await fetch(route.agent_url||AI_AGENT_URL,{method:"POST",signal:AbortSignal.timeout(50000),headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"transcribe",public_key:route.public_key,media_id:mediaId})});
     const d=await r.json().catch(()=>({}));
     if(!r.ok){ console.error(new Date().toISOString(),"Transcripción",r.status,JSON.stringify(d).slice(0,300)); return ""; }
     return String(d.text||"").trim();
@@ -394,11 +398,13 @@ async function sendWhatsAppText(to,body,route=MAIN_ROUTE){
 // 2) el primer mensaje de la conversación sale al instante; los siguientes respetan una pausa
 //    natural corta (1,5–4 s según el largo, descontando lo que ya tardó la IA);
 // 3) las respuestas largas se envían en 2–3 burbujas cortas (los menús numerados nunca se parten).
-const HUMANIZE=/^(1|on|true|si|sí)$/i.test(process.env.HUMANIZE||"");
+const HUMANIZE_ALL=/^(1|on|true|si|sí)$/i.test(process.env.HUMANIZE||"");
+// También se puede encender solo para una ruta de demostración: DEMO_ROUTES [{..., "humanize":true}].
+const humanizeOn=route=>HUMANIZE_ALL||route?.humanize===true;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 async function showTyping(messageId,route=MAIN_ROUTE){
-  if(!HUMANIZE||!messageId) return;
+  if(!humanizeOn(route)||!messageId) return;
   const phoneNumberId=route.phone_number_id||PHONE_NUMBER_ID;
   if(!ACCESS_TOKEN||!phoneNumberId) return;
   try{
@@ -438,7 +444,7 @@ function naturalPause(text,elapsedMs){
 }
 
 async function sendHuman(to,reply,route,{startedAt,instant,messageId}){
-  if(!HUMANIZE) return sendWhatsAppText(to,reply,route);
+  if(!humanizeOn(route)) return sendWhatsAppText(to,reply,route);
   const bubbles=splitBubbles(reply);
   for(let i=0;i<bubbles.length;i++){
     if(i===0){
