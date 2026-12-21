@@ -291,6 +291,23 @@ async function transcribeVoice(mediaId, route=MAIN_ROUTE){
   }
 }
 
+async function forwardImage(message, phone, route, send){
+  if(!AI_AGENT_URL || !route.public_key || !message.image?.id) return false;
+  try{
+    const r=await fetch(route.agent_url||AI_AGENT_URL,{method:"POST",signal:AbortSignal.timeout(55000),headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"media",public_key:route.public_key,lead:{phone:phoneOf(phone)},media_id:message.image.id,mime:message.image.mime_type||"image/jpeg",caption:message.image.caption||""})});
+    if(!r.ok) return false;
+    const d=await r.json().catch(()=>null);
+    if(!d || d.ok===false) return false;
+    if(d.reply) await send(d.reply);
+    console.log(new Date().toISOString(),"Foto reenviada al agente desde ...",String(phone).slice(-4));
+    return true;
+  }catch(e){
+    console.error(new Date().toISOString(),"Reenvío de foto:",e?.message||e);
+    return false;
+  }
+}
+
 async function askAI(message, phone, newConversation=false, route=MAIN_ROUTE){
   try{
     const data=await callAgent("chat",phone,{message,...(newConversation?{new_conversation:true}: {})},route);
@@ -512,6 +529,7 @@ app.post("/webhook",async(req,res)=>{
             }
             console.log(new Date().toISOString(),"Nota de voz transcrita de ...",String(phone).slice(-4));
           }else if(["image","video","document","location","contacts"].includes(message.type)){
+            if(message.type==="image" && await forwardImage(message,phone,route,send)) continue;
             try{ await send(t(route,"media",langOf(phone,route))); }catch(e){ console.error(new Date().toISOString(),"Aviso multimedia:",e?.message||e); }
             continue;
           }
