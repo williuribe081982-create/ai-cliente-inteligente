@@ -27,14 +27,17 @@ const DEMO_ROUTES = (()=>{
   try{
     const list=JSON.parse(process.env.DEMO_ROUTES||"[]");
     return (Array.isArray(list)?list:[])
-      .filter(r=>r&&r.key&&r.phone_number_id&&r.public_key&&String(r.phone_number_id)!==String(PHONE_NUMBER_ID))
-      .map(r=>({key:String(r.key),phone_number_id:String(r.phone_number_id),public_key:String(r.public_key),workspace_id:r.workspace_id?String(r.workspace_id):"",lang:r.lang==="en"?"en":"es",
+      .filter(r=>r&&r.key&&r.phone_number_id&&r.public_key&&(r.from||String(r.phone_number_id)!==String(PHONE_NUMBER_ID)))
+      .map(r=>({key:String(r.key),phone_number_id:String(r.phone_number_id),...(r.from?{from:String(r.from).replace(/\D/g,"")}:{}),public_key:String(r.public_key),workspace_id:r.workspace_id?String(r.workspace_id):"",lang:r.lang==="en"?"en":"es",
         ...(/^https:\/\/[a-z0-9]+\.supabase\.co\/functions\/v1\/[a-z0-9-]+$/i.test(String(r.agent_url||""))?{agent_url:String(r.agent_url)}:{}),
         ...(r.humanize===true?{humanize:true}:{})}));
   }catch(e){ console.error("DEMO_ROUTES inválido:",e?.message||e); return []; }
 })();
-function routeForNumber(phoneNumberId){
-  return DEMO_ROUTES.find(r=>r.phone_number_id===String(phoneNumberId||"")) || MAIN_ROUTE;
+// Una ruta con "from" atiende solo a ese remitente en ese número (p. ej. ARGOS para el director en el número principal).
+function routeForNumber(phoneNumberId, from){
+  const id=String(phoneNumberId||""), f=String(from||"").replace(/\D/g,"");
+  return (f && DEMO_ROUTES.find(r=>r.from===f && r.phone_number_id===id))
+    || DEMO_ROUTES.find(r=>!r.from && r.phone_number_id===id) || MAIN_ROUTE;
 }
 function routeByKey(key){
   return (key && DEMO_ROUTES.find(r=>r.key===key)) || MAIN_ROUTE;
@@ -507,11 +510,12 @@ app.post("/webhook",async(req,res)=>{
   try{
     for(const entry of (req.body.entry||[])){
       for(const change of (entry.changes||[])){
-        const route=routeForNumber(change.value?.metadata?.phone_number_id);
+        const pid=change.value?.metadata?.phone_number_id;
         for(const message of (change.value?.messages||[])){
           if(!firstTime(message.id)) continue;
           const from=message.from;
           if(!from) continue;
+          const route=routeForNumber(pid,from);
           const phone=sessionId(route,from); // id de sesión (igual al teléfono en el número principal)
           const send=body=>sendWhatsAppText(from,body,route);
           const startedAt=Date.now();
